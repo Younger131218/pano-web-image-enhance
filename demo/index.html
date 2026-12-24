@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>施工全景影像智能增强系统 · WebGL2 浮点引擎 v2.0</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 顶部品牌栏 -->
+  <div id="brandBar">
+    <div class="logo-mark">CS</div>
+    <div class="logo-text">施工全景影像增强</div>
+    <div class="brand-divider"></div>
+    <div class="brand-sub">WebGL2 16-bit 浮点计算摄影引擎<span class="dot">·</span>零幻觉物理复原<span class="dot">·</span>360° 无缝适配</div>
+    <div class="brand-right">
+      <span class="badge badge-gpu" id="gpuBadge">WebGL2 初始化中…</span>
+      <span class="badge badge-360" id="panoBadge" style="display:none;">360° 全景无缝模式</span>
+      <span class="badge badge-meta" id="metaBadge" style="display:none;">元数据</span>
+    </div>
+  </div>
+
+  <!-- 主工具栏 -->
+  <div id="toolbar">
+    <button class="tb-btn primary" id="btnOpen">打开影像</button>
+    <button class="tb-btn" id="btnBatch">批量与IQA分流</button>
+    <button class="tb-btn" id="btnSave" disabled>保存影像</button>
+    <span class="tb-sep"></span>
+    <button class="tb-btn" id="btnPan" title="拖拽画面平移（绘制选区时点击退出绘制）">平移</button>
+    <button class="tb-btn" id="btnZoomIn">放大</button>
+    <button class="tb-btn" id="btnZoomOut">缩小</button>
+    <button class="tb-btn" id="btnReset">重置视图</button>
+    <span class="tb-sep"></span>
+    <button class="tb-btn" id="btnUndo" disabled>撤销</button>
+    <button class="tb-btn" id="btnRedo" disabled>恢复</button>
+    <button class="tb-btn" id="btnRestore" disabled title="清除全部处理回到原图（可撤销）">一键还原</button>
+    <span class="tb-sep"></span>
+    <div class="tb-seg" id="viewModeGroup">
+      <button class="tb-btn active" data-vmode="split" title="单画布拖拽卷帘对比">卷帘对比</button>
+      <button class="tb-btn" data-vmode="h" title="左右双视图同步对比">左右双图</button>
+      <button class="tb-btn" data-vmode="v" title="上下双视图同步对比">上下双图</button>
+      <button class="tb-btn" data-vmode="sphere" title="360° 等距柱状全景球面交互检视">360°球面</button>
+    </div>
+    <span class="tb-sep"></span>
+    <button class="tb-btn" id="btnClipWarn" title="红色=高光过曝溢出，蓝色=死黑无细节">溢出警示</button>
+    <button class="tb-btn" id="btnHoldOrig" title="按住按钮或空格键瞬切原图对比">按住看原图</button>
+  </div>
+
+  <!-- 主工作区 -->
+  <div id="main">
+    <div id="viewsWrap" class="mode-split">
+      <!-- 原始影像视图（双视图模式显示） -->
+      <div class="view" id="srcView">
+        <div class="view-title">原始影像</div>
+        <div class="view-body" id="srcBody">
+          <div class="img-holder" id="srcHolder">
+            <img id="srcImg" alt="" draggable="false">
+            <canvas class="sel-ov" id="srcSelOv"></canvas>
+          </div>
+          <div class="ph" id="srcPh">
+            <div class="ph-icon">📷</div>
+            <div class="ph-txt">打开或拖拽 Insta360 施工全景影像到此处</div>
+            <div class="ph-sub">支持 2K~8K / 72MP JPEG·PNG · 自动识别 360° 全景并保留 EXIF/GPS/GPano</div>
+          </div>
+        </div>
+        <div class="info-card">
+          <div class="ic-title">原始影像</div>
+          <div class="ic-meta"><span id="srcMetaName">-</span><span class="bar">|</span><span id="srcMetaSize">-</span></div>
+        </div>
+      </div>
+
+      <!-- 主 GPU 渲染视图（卷帘 / 360°球面 / 双视图右侧） -->
+      <div class="view" id="resView">
+        <div class="view-title" id="resTitle">处理结果（60fps GPU 实时预览）</div>
+        <div class="view-body" id="resBody">
+          <div class="img-holder" id="resHolder">
+            <canvas class="img-canvas" id="resCanvas"></canvas>
+            <canvas class="sel-ov" id="resSelOv"></canvas>
+          </div>
+          <!-- 卷帘分割手柄 -->
+          <div id="splitOverlay" style="display:none;">
+            <div id="splitLine">
+              <div id="splitHandle">⇄</div>
+            </div>
+            <div class="split-tag left">原始影像</div>
+            <div class="split-tag right">WebGL2 增强结果</div>
+          </div>
+          <!-- 360° 球面操作提示 -->
+          <div id="sphereHint" style="display:none;">
+            左键拖拽旋转视角 · 滚轮缩放 FOV · 按住空格瞬切原图 ·
+            <label><input type="checkbox" id="chkSphereSplit" checked> 球面卷帘对比</label>
+          </div>
+          <div class="ph" id="resPh">
+            <div class="ph-icon">✨</div>
+            <div class="ph-txt">打开或拖拽施工现场影像到此开始增强</div>
+            <div class="ph-sub">按住空格键可随时瞬切对比原图 · 支持拖拽导入单图或点击顶部「批量与IQA分流」</div>
+          </div>
+        </div>
+        <div class="info-card result">
+          <div class="ic-title" id="resInfoTitle">增强结果</div>
+          <div class="ic-meta"><span id="resMetaName">-</span><span class="bar">|</span><span id="resMetaSize">-</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧专业调参面板 -->
+    <div id="rightPanel">
+      <!-- 1. 实时直方图与智能诊断卡 -->
+      <div class="group">
+        <div class="group-title">
+          <span>智能画质诊断 &amp; IQA 分流</span>
+          <label class="inline-opt" title="360° 统计时自动排除底部 28% 安全帽/发光平板">
+            <input type="checkbox" id="chk360Mode" checked> 360°无缝
+          </label>
+        </div>
+        <canvas id="histCanvas" width="272" height="72"></canvas>
+        <div class="diag-row">
+          <label class="diag-score-lbl">IQA 评分(0~5):</label>
+          <input type="number" id="iqaScoreInput" min="0" max="5" step="0.01" placeholder="可选，如 2.02">
+          <button class="mini-btn" id="btnReDiag" disabled>重评</button>
+        </div>
+        <div id="diagCard" class="diag-card neutral">
+          <div class="diag-badge" id="diagBadge">等待加载影像…</div>
+          <div class="diag-metrics" id="diagMetrics">有效亮度: - | P90: - | 熵: - | 暗区: -</div>
+          <div class="diag-reason" id="diagReason">加载图像后自动执行剔除安全帽天底的球面积加权物理诊断</div>
+        </div>
+      </div>
+
+      <!-- 2. 一键智能优化 + 工地预设（提供双档暗部效果供客户按需选择） -->
+      <div class="group">
+        <div class="group-title">一键优化（纯浏览器端 · 双档可选）</div>
+        <div class="auto-row" style="margin-bottom:6px;">
+          <button class="panel-btn accent" id="neuralMildBtn" disabled title="模式① 自然微提亮（客户推荐）：极暗图克制微提亮不发灰、不失真，保留真实暗调">✨ 自然微提亮(推荐)</button>
+          <button class="panel-btn" id="neuralAutoBtn" disabled title="模式② 清晰强复原：暗部细节优先，强力拉清深暗区管线与设备">☀️ 清晰强复原</button>
+        </div>
+        <div class="auto-row">
+          <button class="panel-btn" id="autoBtn" disabled title="零模型纯 WebGL2 物理增强（约 20ms）">⚡ 极速物理优化</button>
+          <button class="panel-btn" id="btnResetParams" disabled title="将所有参数归零">参数归零</button>
+        </div>
+        <div class="preset-grid" id="presetGrid">
+          <button class="preset-btn" data-preset="indoor_dark" disabled>室内暗光</button>
+          <button class="preset-btn" data-preset="high_dr_window" disabled>室内外大光比</button>
+          <button class="preset-btn" data-preset="site_dehaze" disabled>工地去雾</button>
+          <button class="preset-btn" data-preset="ai_recognition_prep" disabled>要素识别增强</button>
+          <button class="preset-btn" data-preset="mild_polish" disabled>优良轻抛光</button>
+        </div>
+      </div>
+
+      <!-- 3. 局部选区与羽化蒙版 -->
+      <div class="group">
+        <div class="group-title">局部选区（软羽化蒙版）</div>
+        <div class="sel-row">
+          <button class="panel-btn" id="btnPoly" disabled>多边形</button>
+          <button class="panel-btn" id="btnLasso" disabled>套索</button>
+          <button class="panel-btn" id="btnInvertSel" disabled>反选</button>
+          <button class="panel-btn" id="btnClearSel" disabled>清除</button>
+        </div>
+        <div class="param-item compact" style="margin-top:8px;">
+          <div class="param-hdr">
+            <span>蒙版羽化半径</span>
+            <span class="param-val" id="featherVal">14px</span>
+          </div>
+          <input type="range" id="featherRange" min="0" max="80" step="1" value="14" disabled>
+        </div>
+        <div class="sel-hint" id="selHint">可选绘制局部区域，GPU 高斯羽化消除接缝</div>
+      </div>
+
+      <!-- 4. 三大处理模块（全浮点叠加模型） -->
+      <div class="group">
+        <div class="group-title">精细参数调节（全浮点实时叠加）</div>
+        <div class="type-row">
+          <button class="panel-btn active" data-type="exposure" disabled>曝光与去雾</button>
+          <button class="panel-btn" data-type="clarity" disabled>清晰与降噪</button>
+          <button class="panel-btn" data-type="color" disabled>色彩还原</button>
+        </div>
+        <div id="paramArea"></div>
+        <div id="progress"><div id="progressFill"></div></div>
+        <div class="exec-row">
+          <button class="panel-btn accent block-btn" id="execBtn" disabled>全分辨率定稿（固化当前层）</button>
+        </div>
+      </div>
+
+      <!-- 5. 导出配置 -->
+      <div class="group">
+        <div class="group-title">导出与元数据</div>
+        <div class="export-row">
+          <select id="exportFmt">
+            <option value="jpeg">JPEG (93% · 保留EXIF/GPS/GPano)</option>
+            <option value="png">PNG (无损)</option>
+          </select>
+          <button class="panel-btn block-btn" id="saveBtn" disabled>保存结果</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 状态栏 -->
+  <div id="statusBar">
+    <span id="statusText">正在初始化 WebGL2 浮点渲染引擎…</span>
+    <span class="status-chip" id="engineChip">引擎加载中</span>
+    <span class="status-chip" id="perfChip">渲染: - ms</span>
+    <span class="status-chip" id="coordChip">0, 0</span>
+    <span class="status-chip" id="flagChip">-</span>
+  </div>
+</div>
+
+<!-- 批量处理 & IQA 评分分流弹窗 -->
+<div id="batchModal" class="modal" style="display:none;">
+  <div class="modal-card">
+    <div class="modal-hdr">
+      <h3>批量处理 &amp; IQA 质量评分双因子分流</h3>
+      <button class="mini-btn" id="btnCloseBatch">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="batch-controls">
+        <button class="tb-btn primary" id="btnBatchPickFiles">选择多张影像</button>
+        <button class="tb-btn" id="btnBatchPickJson">导入评分 JSON</button>
+        <button class="tb-btn" id="btnBatchScan" disabled title="预扫描物理亮度与评分，自动勾选低分弱光图，极黑废帧与高分优图默认不勾选（可人为改选）">预扫描分流勾选</button>
+        <select id="batchMode">
+          <option value="neural_natural">✨ 自然微提亮（推荐 · 极暗克制不失真）</option>
+          <option value="neural_bright">☀️ 清晰强复原（暗部细节优先）</option>
+          <option value="physics">⚡ 极速纯物理增强 (WebGL2)</option>
+          <option value="manual">套用当前手动参数</option>
+        </select>
+        <label class="inline-opt">极黑跳过 &lt;<input type="number" id="thReject" value="1.5" step="0.1" min="0" max="5" style="width:48px"></label>
+        <label class="inline-opt">高分跳过 ≥<input type="number" id="thHigh" value="2.8" step="0.1" min="0" max="5" style="width:48px"></label>
+      </div>
+      <div class="batch-summary" id="batchSummary">支持人为逐张勾选/取消勾选（极黑废帧与高分优图默认不优化，完全由人工可控决定）</div>
+      <div class="batch-table-wrap">
+        <table class="batch-table">
+          <thead>
+            <tr><th style="width:46px"><input type="checkbox" id="chkBatchAll" title="全选/取消"></th><th>文件名</th><th>IQA评分</th><th>系统建议</th><th>有效亮度 / P90</th><th>耗时</th><th>状态</th></tr>
+          </thead>
+          <tbody id="batchTbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-ftr">
+      <button class="tb-btn" id="btnBatchPickOutDir" title="Chrome/Edge 可直接写入本地目标目录">选择导出目录（可选）</button>
+      <span id="batchOutDirLabel" class="muted">未指定目录（完成后可逐项下载或选目录直写）</span>
+      <div style="flex:1"></div>
+      <button class="tb-btn primary" id="btnBatchStart" disabled>开始批量处理</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" style="display:none">
+<input type="file" id="batchFilesInput" accept="image/*" multiple style="display:none">
+<input type="file" id="batchJsonInput" accept=".json,application/json" multiple style="display:none">
+<div id="toast"></div>
+
+<!-- 零后端纯浏览器双引擎：WebGL2 16F 浮点 + ONNX Runtime Web (WebGPU/WASM 自适应) -->
+<script src="libs/ort/ort.webgpu.min.js"></script>
+<script src="js/jpeg-metadata.js"></script>
+<script src="js/auto-diagnose.js"></script>
+<script src="js/webgl-shaders.js"></script>
+<script src="js/ai-enhancer.js"></script>
+<script src="js/image-processing.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

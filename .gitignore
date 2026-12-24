@@ -1,0 +1,18 @@
+# 本地测试输出与临时缓存
+test-output/
+onnx_models/
+*.log
+*.tmp
+
+# 客户真实数据与汇报文档（含敏感现场图像，不入远程代码库）
+ab_test_10_samples/
+reports/
+
+# 系统与工具临时文件
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
