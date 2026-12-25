@@ -150,18 +150,26 @@
     var sideGxSum = 0, sideGySum = 0, sideCount = 0;
     var yTopBlur = is360 ? Math.floor(h * 0.14) : 0;
 
-    for (var y = 0; y < yMax; y += stepY) {
-      // 360° 球面积加权 cos(lat)；普通图权重为 1
-      var latWeight = 1.0;
-      if (is360) {
-        var lat = ((y + 0.5) / h - 0.5) * Math.PI;
-        latWeight = Math.max(0.08, Math.cos(lat));
-      }
-      var rowOff = y * w * 4;
-      var upOff = (y >= stepY ? y - stepY : y) * w * 4;
-      var prevL = -1;
-
-      for (var x = 0; x < w; x += stepX) {
+    // 每格取一个可复现的样本，避免固定步长与脚手架、格栅等周期纹理同步。
+    // 相邻格的坐标分别用于同一行/列的梯度，避免斜向差分污染拖影方向。
+    var lastY = new Int32Array(Math.ceil(w / stepX));
+    var seed = 0x243f6a88;
+    function offset(size) {
+      if (size === 1) return 0;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor(seed * size / 4294967296);
+    }
+    for (var top = 0; top < yMax; top += stepY) {
+      var prevX = -1;
+      for (var left = 0, col = 0; left < w; left += stepX, col++) {
+        var x = left + offset(Math.min(stepX, w - left));
+        var y = top + offset(Math.min(stepY, yMax - top));
+        var upOff = lastY[col] * w * 4;
+        lastY[col] = y;
+        var rowOff = y * w * 4;
+        var latWeight = is360
+          ? Math.max(0.08, Math.cos(((y + 0.5) / h - 0.5) * Math.PI))
+          : 1;
         var idx = rowOff + x * 4;
         var r = data[idx], g = data[idx + 1], b = data[idx + 2];
         var l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -198,11 +206,13 @@
           wbW += latWeight;
         }
 
-        if (prevL >= 0) {
+        if (prevX >= 0) {
+          var pIdx = rowOff + prevX * 4;
+          var prevL = 0.2126 * data[pIdx] + 0.7152 * data[pIdx + 1] + 0.0722 * data[pIdx + 2];
           var dxL = Math.abs(l - prevL);
           gradSum += dxL;
           gradCount++;
-          if (y >= yTopBlur && y >= stepY) {
+          if (y >= yTopBlur && top >= stepY) {
             var uIdx = upOff + x * 4;
             var uL = 0.2126 * data[uIdx] + 0.7152 * data[uIdx + 1] + 0.0722 * data[uIdx + 2];
             var dyL = Math.abs(l - uL);
@@ -218,7 +228,7 @@
             }
           }
         }
-        prevL = l;
+        prevX = x;
       }
     }
 

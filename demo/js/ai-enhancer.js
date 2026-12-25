@@ -110,7 +110,92 @@
   }
 
   /* ================= 纯 JS 快速图像缩放与可分离盒式滤波（支持 360° X 轴环绕） ================= */
+  // 大幅缩小时按像素覆盖面积积分，避免双线性只看到中心四点。
+  // 边界用 dw、dh 为分母的整数坐标，非整数倍缩放也不丢边缘像素。
+  function downsampleArea(src, sw, sh, dw, dh) {
+    var out = new Float32Array(dw * dh * 3);
+    var scale = 1 / (sw * sh * 255);
+    var di = 0;
+    for (var y = 0; y < dh; y++) {
+      var top = y * sh, bottom = top + sh;
+      var y0 = Math.floor(top / dh), yEnd = Math.ceil(bottom / dh);
+      for (var x = 0; x < dw; x++) {
+        var left = x * sw, right = left + sw;
+        var x0 = Math.floor(left / dw), xEnd = Math.ceil(right / dw);
+        var r = 0, g = 0, b = 0;
+        for (var sy = y0; sy < yEnd; sy++) {
+          var wy = sy === y0 ? (sy + 1) * dh - top : sy === yEnd - 1 ? bottom - sy * dh : dh;
+          var i = (sy * sw + x0) * 4;
+          for (var sx = x0; sx < xEnd; sx++, i += 4) {
+            var wx = sx === x0 ? (sx + 1) * dw - left : sx === xEnd - 1 ? right - sx * dw : dw;
+            var weight = wx * wy;
+            r += src[i] * weight;
+            g += src[i + 1] * weight;
+            b += src[i + 2] * weight;
+          }
+        }
+        out[di++] = r * scale;
+        out[di++] = g * scale;
+        out[di++] = b * scale;
+      }
+    }
+    return out;
+  }
+
+  // 每条水平、垂直边只计算一次。只补同方向、被削弱的原图梯度。
+  // 先累计再写回，避免已处理像素参与下一次比较。
+  function restoreEdges(src, dst, w, h, wrap, strength) {
+    if (!(strength > 0)) return;
+    var row = new Float32Array(w), next = new Float32Array(w);
+    var gain = Math.min(0.16, strength * 0.45);
+    function luma(data, i) {
+      return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    }
+    function correction(i, j, sourceY) {
+      var delta = sourceY - luma(src, j);
+      var magnitude = Math.abs(delta);
+      if (magnitude <= 8) return 0;
+      var sign = delta > 0 ? 1 : -1;
+      var actual = sign * (luma(dst, i) - luma(dst, j));
+      if (actual < 0 || actual >= magnitude) return 0;
+      return sign * Math.min(12, magnitude - actual) * Math.min(1, (magnitude - 8) / 8);
+    }
+    for (var y = 0; y < h; y++) {
+      var start = y * w * 4;
+      for (var x = 0; x < w; x++) {
+        var i = start + x * 4;
+        var s = luma(src, i);
+        if (x + 1 < w || wrap) {
+          var right = x + 1 < w ? x + 1 : 0;
+          var dx = correction(i, start + right * 4, s);
+          row[x] += dx;
+          row[right] -= dx;
+        }
+        if (y + 1 < h) {
+          var dy = correction(i, i + w * 4, s);
+          row[x] += dy;
+          next[x] = -dy;
+        }
+      }
+      for (var k = 0; k < w; k++) {
+        var d = Math.round(gain * row[k]);
+        if (!d) continue;
+        var p = start + k * 4;
+        var peak = Math.max(dst[p], dst[p+1], dst[p+2]);
+        if (peak >= 245) continue;
+        d = Math.max(-3, -Math.min(dst[p], dst[p+1], dst[p+2]), Math.min(d, 245 - peak, 3));
+        dst[p] += d;
+        dst[p+1] += d;
+        dst[p+2] += d;
+      }
+      var temp = row; row = next; next = temp;
+    }
+  }
+
   function resizeU8ToF32Rgb(srcU8, sw, sh, dw, dh) {
+    if (sw >= dw && sh >= dh && (sw > dw || sh > dh)) {
+      return downsampleArea(srcU8, sw, sh, dw, dh);
+    }
     var out = new Float32Array(dw * dh * 3);
     var sx = sw / dw, sy = sh / dh;
     var inv255 = 1 / 255;
@@ -135,57 +220,6 @@
         out[di]     = srcU8[i00] * w00 + srcU8[i10] * w10 + srcU8[i01] * w01 + srcU8[i11] * w11;
         out[di + 1] = srcU8[i00 + 1] * w00 + srcU8[i10 + 1] * w10 + srcU8[i01 + 1] * w01 + srcU8[i11 + 1] * w11;
         out[di + 2] = srcU8[i00 + 2] * w00 + srcU8[i10 + 2] * w10 + srcU8[i01 + 2] * w01 + srcU8[i11 + 2] * w11;
-      }
-    }
-    return out;
-  }
-
-  function resizeBilinear(srcF32, sw, sh, dw, dh) {
-    var out = new Float32Array(dw * dh * 3);
-    var sx = sw / dw, sy = sh / dh;
-    for (var y = 0; y < dh; y++) {
-      var fy = (y + 0.5) * sy - 0.5;
-      var y0 = Math.floor(fy), dy = fy - y0;
-      if (y0 < 0) { y0 = 0; dy = 0; }
-      var y1 = y0 + 1 < sh ? y0 + 1 : sh - 1;
-      var wy0 = 1 - dy, wy1 = dy;
-      var row0 = y0 * sw * 3, row1 = y1 * sw * 3, outRow = y * dw * 3;
-      for (var x = 0; x < dw; x++) {
-        var fx = (x + 0.5) * sx - 0.5;
-        var x0 = Math.floor(fx), dx = fx - x0;
-        if (x0 < 0) { x0 = 0; dx = 0; }
-        var x1 = x0 + 1 < sw ? x0 + 1 : sw - 1;
-        var wx0 = 1 - dx, wx1 = dx;
-        var i00 = row0 + x0 * 3, i10 = row0 + x1 * 3;
-        var i01 = row1 + x0 * 3, i11 = row1 + x1 * 3;
-        var w00 = wx0 * wy0, w10 = wx1 * wy0, w01 = wx0 * wy1, w11 = wx1 * wy1;
-        var di = outRow + x * 3;
-        out[di]     = srcF32[i00] * w00 + srcF32[i10] * w10 + srcF32[i01] * w01 + srcF32[i11] * w11;
-        out[di + 1] = srcF32[i00 + 1] * w00 + srcF32[i10 + 1] * w10 + srcF32[i01 + 1] * w01 + srcF32[i11 + 1] * w11;
-        out[di + 2] = srcF32[i00 + 2] * w00 + srcF32[i10 + 2] * w10 + srcF32[i01 + 2] * w01 + srcF32[i11 + 2] * w11;
-      }
-    }
-    return out;
-  }
-
-  function resizeSingleCh(src, sw, sh, dw, dh) {
-    var out = new Float32Array(dw * dh);
-    var sx = sw / dw, sy = sh / dh;
-    for (var y = 0; y < dh; y++) {
-      var fy = (y + 0.5) * sy - 0.5;
-      var y0 = Math.floor(fy), dy = fy - y0;
-      if (y0 < 0) { y0 = 0; dy = 0; }
-      var y1 = y0 + 1 < sh ? y0 + 1 : sh - 1;
-      var wy0 = 1 - dy, wy1 = dy;
-      var r0 = y0 * sw, r1 = y1 * sw, dr = y * dw;
-      for (var x = 0; x < dw; x++) {
-        var fx = (x + 0.5) * sx - 0.5;
-        var x0 = Math.floor(fx), dx = fx - x0;
-        if (x0 < 0) { x0 = 0; dx = 0; }
-        var x1 = x0 + 1 < sw ? x0 + 1 : sw - 1;
-        var wx0 = 1 - dx, wx1 = dx;
-        out[dr + x] = (src[r0 + x0] * wx0 + src[r0 + x1] * wx1) * wy0 +
-                      (src[r1 + x0] * wx0 + src[r1 + x1] * wx1) * wy1;
       }
     }
     return out;
@@ -503,6 +537,10 @@
         outU8[p4 + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
         outU8[p4 + 3] = srcU8[p4 + 3];
       }
+    }
+
+    if (darkMode === 'natural' && W >= iw && H >= ih && (W > iw || H > ih)) {
+      restoreEdges(srcU8, outU8, W, H, is360, strength);
     }
 
     var res = (typeof ImageData !== 'undefined')
