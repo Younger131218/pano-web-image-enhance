@@ -773,16 +773,58 @@
   }
 
   /* ================= 一键双档高清无噪复原 (自然微提亮 vs 清晰强复原) & 极速物理优化 ================= */
-  async function runNeuralMode(darkMode) {
+  var toneReference = null;
+  $('referenceAmount').addEventListener('input', function () {
+    $('referencePercent').textContent = this.value + '%';
+  });
+  $('pickReference').addEventListener('click', function () { $('referenceFile').click(); });
+  $('referenceFile').addEventListener('change', async function () {
+    var file = this.files[0];
+    if (!file) return;
+    this.value = '';
+    $('pickReference').disabled = true;
+    var bitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+      var pano = SiteAutoDiagnose.detectIs360(bitmap.width, bitmap.height);
+      toneReference = GisImagePipeline.createToneReference(bitmap, { is360: pano });
+      $('referenceInfo').textContent = file.name + ' · 中位亮度 ' + toneReference.p50 + ' · 仅建议增强帧生效';
+    } catch (err) {
+      toneReference = null;
+      $('referenceInfo').textContent = '加载参考图失败，请重新选择。' + err.message;
+    } finally {
+      if (bitmap) bitmap.close();
+      $('pickReference').disabled = false;
+      updateButtons();
+    }
+  });
+  $('applyReference').addEventListener('click', function () {
+    if (!toneReference || !origImageData) return;
+    var d = GisImagePipeline.diagnose(origImageData, {
+      is360: is360, iqaScore: parseFloat($('iqaScoreInput').value)
+    });
+    if (d.action !== 'enhance_strong') {
+      setStatus('未套用参考图，原图诊断为' + d.badge);
+      toast('未套用参考图 · ' + d.badge);
+      return;
+    }
+    runNeuralMode('natural', toneReference, Number($('referenceAmount').value) / 100);
+  });
+
+  async function runNeuralMode(darkMode, reference, amount) {
     if (!imgLoaded) return;
     var btnMild = $('neuralMildBtn'), btnBright = $('neuralAutoBtn');
+    $('applyReference').disabled = true;
+    $('pickReference').disabled = true;
+    var started = performance.now();
+    var source = origImageData || fullWorkImageData;
     if (btnMild) btnMild.disabled = true;
     if (btnBright) btnBright.disabled = true;
     $('progressFill').style.width = '8%';
-    var modeLabel = (darkMode === 'bright') ? '清晰强复原' : '自然微提亮';
+    var modeLabel = reference ? '参考图提亮' : (darkMode === 'bright') ? '清晰强复原' : '自然微提亮';
     try {
       // 始终基于 origImageData 执行，方便客户在「自然微提亮」与「清晰强复原」两档效果间自由一键切换不叠加！
-      var out = await GisImagePipeline.enhanceNeural(origImageData || fullWorkImageData, {
+      var out = await GisImagePipeline.enhanceNeural(source, {
         is360: is360,
         darkMode: darkMode,
         onProgress: function (pct, msg) {
@@ -790,6 +832,13 @@
           if (msg) setStatus(msg);
         }
       });
+      if (source !== (origImageData || fullWorkImageData)) return;
+      if (reference) {
+        var lift = GisImagePipeline.applyToneReference(out, reference, amount, { is360: is360 });
+        if (!lift) modeLabel = '无额外提亮，已按自然模式处理';
+        else modeLabel += ' ' + Math.round(amount * 100) + '%';
+        out._elapsedMs = Math.round(performance.now() - started);
+      }
       pushUndoSnapshot();
       fullWorkImageData = out;
       previewImageData = GisImagePipeline.downscaleToMax(out, Math.min(3072, renderer.maxTextureSize));
@@ -806,6 +855,8 @@
       toast(modeLabel + '失败：' + err.message);
       setStatus(modeLabel + '失败：' + err.message);
     } finally {
+      $('pickReference').disabled = false;
+      $('applyReference').disabled = !imgLoaded || !toneReference;
       if (btnMild) btnMild.disabled = !imgLoaded;
       if (btnBright) btnBright.disabled = !imgLoaded;
       setTimeout(function () { $('progressFill').style.width = '0%'; }, 400);
@@ -1146,8 +1197,14 @@
 
   $('btnBatchStart').addEventListener('click', async function () {
     if (!batchFiles.length) return;
+    var mode = $('batchMode').value;
+    var batchRef = toneReference;
+    var amount = Number($('referenceAmount').value) / 100;
+    if (mode === 'reference' && !batchRef) {
+      toast('请先在一键优化中选择参考图');
+      return;
+    }
     $('btnBatchStart').disabled = true;
-    var mode = $('batchMode').value; // neural | physics | manual
     var doneCount = 0, skipCount = 0, errCount = 0;
 
     for (var i = 0; i < batchFiles.length; i++) {
@@ -1174,7 +1231,22 @@
         var metrics = SiteAutoDiagnose.analyzeImage(imgData, { is360: is360Local });
 
         var out;
-        if (mode === 'neural_natural' || mode === 'neural') {
+        if (mode === 'reference') {
+          var route = SiteAutoDiagnose.route(metrics, {
+            iqaScore: batchScoreMap[f.name],
+            thresholds: {
+              rejectScore: parseFloat($('thReject').value) || 1.5,
+              highScore: parseFloat($('thHigh').value) || 2.8
+            }
+          });
+          if (route.action !== 'enhance_strong') {
+            skipCount++;
+            tr.querySelector('.b-st').textContent = '参考模式跳过 · ' + route.badge;
+            continue;
+          }
+          out = await GisImagePipeline.enhanceNeural(imgData, { is360: is360Local, darkMode: 'natural' });
+          GisImagePipeline.applyToneReference(out, batchRef, amount, { is360: is360Local });
+        } else if (mode === 'neural_natural' || mode === 'neural') {
           out = await GisImagePipeline.enhanceNeural(imgData, { is360: is360Local, darkMode: 'natural' });
         } else if (mode === 'neural_bright') {
           out = await GisImagePipeline.enhanceNeural(imgData, { is360: is360Local, darkMode: 'bright' });
@@ -1224,6 +1296,7 @@
   /* ================= 按钮状态同步 ================= */
   function updateButtons() {
     var ready = engineReady && imgLoaded;
+    $('applyReference').disabled = !ready || !toneReference || $('pickReference').disabled;
     ['btnSave', 'saveBtn', 'neuralMildBtn', 'neuralAutoBtn', 'autoBtn', 'btnResetParams', 'btnPoly', 'btnLasso',
       'btnInvertSel', 'btnClearSel', 'featherRange', 'execBtn', 'btnReDiag', 'btnRestore']
       .forEach(function (id) { if ($(id)) $(id).disabled = !ready; });

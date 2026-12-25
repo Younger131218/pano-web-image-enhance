@@ -1034,6 +1034,85 @@
     return new WebGL2PipelineEngine(canvas);
   }
 
+  // 仅保存亮度分位点，批量复用时无需保留参考图或它的场景内容。
+  function createToneReference(source, opts) {
+    var m = Diagnose.analyzeImage(toImageData(source), opts);
+    if (m.p50 < 40 || m.p50 > 210 || m.p90 - m.p15 < 25 || m.overexpRatio > 0.15) {
+      throw new Error('请选用曝光正常、明暗层次清楚的参考图');
+    }
+    return Object.freeze({ p15: m.p15, p50: m.p50, p90: m.p90 });
+  }
+
+  // 在自然模式的输出上原地操作。以最亮通道确定余量，高饱和色按比例提亮。
+  function applyToneReference(output, ref, amount, opts) {
+    if (!ref || ![ref.p15, ref.p50, ref.p90].every(Number.isFinite) ||
+        ref.p15 < 0 || ref.p15 > ref.p50 || ref.p50 > ref.p90 || ref.p90 > 255 ||
+        ref.p50 < 40 || ref.p50 > 210 || ref.p90 - ref.p15 < 25) {
+      throw new Error('参考图亮度参数无效');
+    }
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1) throw new Error('参考强度应在 0 到 1 之间');
+    if (!amount) return 0;
+    var m = Diagnose.analyzeImage(output, opts);
+    // 只补亮度缺口。阴影和中间调均已达标时不再提亮。
+    var gap = 0.35 * (ref.p15 - m.p15) + 0.65 * (ref.p50 - m.p50);
+    var lift = Math.min(30, Math.max(0, gap) * 0.6) * amount;
+    if (lift < 0.5) return 0;
+    var data = output.data, width = output.width, height = output.height;
+    var wrap = m.is360;
+    // 在低分辨率网格估计局部照明，逐像素双线性插值，避免直接放大细小噪点。
+    var cols = Math.ceil(width / 32), rows = Math.ceil(height / 32);
+    var grid = new Float32Array(cols * rows);
+    for (var gy = 0; gy < rows; gy++) {
+      for (var gx = 0; gx < cols; gx++) {
+        var sum = 0, count = 0;
+        var endY = Math.floor((gy + 1) * height / rows);
+        var startX = Math.floor(gx * width / cols), endX = Math.floor((gx + 1) * width / cols);
+        for (var sy = Math.floor(gy * height / rows); sy < endY; sy++) {
+          for (var sx = startX; sx < endX; sx++) {
+            var j = (sy * width + sx) * 4;
+            sum += 0.2126 * data[j] + 0.7152 * data[j+1] + 0.0722 * data[j+2];
+            count++;
+          }
+        }
+        grid[gy * cols + gx] = sum / count;
+      }
+    }
+    var shoulder = Math.min(150, Math.max(100, ref.p90 * 0.75));
+    var limit = new Float32Array(256);
+    for (var v = 0; v < 256; v++) {
+      limit[v] = Math.max(0, Math.min(1, (v - 4) / 16, (210 - v) / (210 - shoulder)));
+    }
+    for (var y = 0; y < height; y++) {
+      var fy = (y + 0.5) * rows / height - 0.5;
+      var y0 = Math.floor(fy), dy = fy - y0;
+      var upper = Math.max(0, y0) * cols, lower = Math.min(rows - 1, y0 + 1) * cols;
+      for (var x = 0; x < width; x++) {
+        var i = (y * width + x) * 4;
+        var peak = Math.max(data[i], data[i+1], data[i+2]);
+        if (!limit[peak] || !data[i+3]) continue;
+        var fx = (x + 0.5) * cols / width - 0.5;
+        var x0 = Math.floor(fx), dx = fx - x0;
+        var x1 = x0 + 1 < cols ? x0 + 1 : wrap ? 0 : cols - 1;
+        if (x0 < 0) x0 = wrap ? cols - 1 : 0;
+        var top = grid[upper+x0] * (1-dx) + grid[upper+x1] * dx;
+        var bottom = grid[lower+x0] * (1-dx) + grid[lower+x1] * dx;
+        var local = top * (1-dy) + bottom * dy;
+        var luma = 0.2126 * data[i] + 0.7152 * data[i+1] + 0.0722 * data[i+2];
+        var diff = luma - local;
+        var detail = Math.sign(diff) * Math.min(0.44, Math.max(0, Math.abs(diff) - 9) / 40);
+        var delta = lift * Math.min(1, local / 34) * (1 + detail) * limit[peak];
+        var chroma = peak - Math.min(data[i], data[i+1], data[i+2]);
+        var colorWeight = Math.min(1, chroma / 36);
+        var scale = 1 + delta * colorWeight / peak;
+        var neutral = delta * (1 - colorWeight);
+        data[i] = Math.round(data[i] * scale + neutral);
+        data[i+1] = Math.round(data[i+1] * scale + neutral);
+        data[i+2] = Math.round(data[i+2] * scale + neutral);
+      }
+    }
+    return lift;
+  }
+
   function enhanceNeural(source, opts) {
     if (!NeuralLib) return Promise.reject(new Error('未加载 ai-enhancer.js'));
     var img = toImageData(source);
@@ -1045,6 +1124,8 @@
     ready: ready,
     process: process,
     processPipeline: processPipeline,
+    createToneReference: createToneReference,
+    applyToneReference: applyToneReference,
     enhanceNeural: enhanceNeural,
     diagnose: diagnose,
     downscaleToMax: downscaleToMax,

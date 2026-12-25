@@ -139,6 +139,16 @@
           <button class="panel-btn" id="autoBtn" disabled title="零模型纯 WebGL2 物理增强（约 20ms）">⚡ 极速物理优化</button>
           <button class="panel-btn" id="btnResetParams" disabled title="将所有参数归零">参数归零</button>
         </div>
+        <div class="auto-row">
+          <button class="panel-btn" id="pickReference">选择参考图</button>
+          <button class="panel-btn" id="applyReference" disabled>按参考图提亮</button>
+          <input id="referenceFile" type="file" accept="image/*" hidden>
+        </div>
+        <label class="auto-row" style="align-items:center;font-size:12px">参考强度
+          <input id="referenceAmount" type="range" style="flex:1;min-width:0" min="0" max="100" value="75">
+          <output id="referencePercent" for="referenceAmount">75%</output>
+        </label>
+        <div class="diag-reason" style="overflow-wrap:anywhere;margin-bottom:8px" id="referenceInfo">选择光线正常的同场景照片。仅对建议增强的图片生效，0% 为自然模式。</div>
         <div class="preset-grid" id="presetGrid">
           <button class="preset-btn" data-preset="indoor_dark" disabled>室内暗光</button>
           <button class="preset-btn" data-preset="high_dr_window" disabled>室内外大光比</button>
@@ -220,6 +230,7 @@
         <button class="tb-btn" id="btnBatchScan" disabled title="预扫描物理亮度与评分，自动勾选低分弱光图，极黑废帧与高分优图默认不勾选（可人为改选）">预扫描分流勾选</button>
         <select id="batchMode">
           <option value="neural_natural">✨ 自然微提亮（推荐 · 极暗克制不失真）</option>
+          <option value="reference">按参考图提亮（仅建议增强帧）</option>
           <option value="neural_bright">☀️ 清晰强复原（暗部细节优先）</option>
           <option value="physics">⚡ 极速纯物理增强 (WebGL2)</option>
           <option value="manual">套用当前手动参数</option>
