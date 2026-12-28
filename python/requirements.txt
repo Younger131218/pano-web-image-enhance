@@ -1,0 +1,7 @@
+# 纯 CPU 部署（默认，体积极小、零 PyTorch 依赖）：
+onnxruntime>=1.17.0
+numpy>=1.24.0
+opencv-python-headless>=4.8.0
+
+# 若部署在 NVIDIA CUDA GPU 服务器，请将上面 onnxruntime 替换为：
+# onnxruntime-gpu>=1.17.0

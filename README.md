@@ -1,6 +1,7 @@
 # Pano Web Image Enhance · 施工全景影像纯 Web 端智能优化引擎
 
 > **GPT 交接 · 2026-12-25**　用户认可「自然微提亮」效果。默认不使用参考图。自然算法独立提交为 `47e5387`，参考图提亮为可选实验。后续开发请先读 [交接说明](GPT_HANDOFF.md)。
+> **Python 后端集成 · 2026-12-28**　新增纯 Python ONNX SDK（零 PyTorch 依赖，1:1 对齐 `47e5387` 自然模式与四档分流）：详见 [python/README.md](python/README.md) 与 [模型及加载说明](python/MODEL_GUIDE.md)。
 
 > 100% 纯浏览器端离线运行（零客户端、零后端算力）、跨平台兼容（Windows / macOS / Linux / 统信 UOS / 银河麒麟及无独显办公本），专为 **Insta360 等 2:1 360° 全景施工巡检影像** 打造的零幻觉、无噪点、无过曝、360° 无缝影像增强 SDK 与工作台。
 
@@ -46,7 +47,15 @@ node demo/test/run-tests.js
 ```text
 ├── serve.py                        # 零依赖本地静态开发服务器
 ├── Web版二次开发指南.md            # 面向前端集成方的完整 SDK 二次开发与 API 手册
+├── GPT_HANDOFF.md                  # AI / 开发接手基线说明（47e5387）
 ├── README.md                       # 本说明文档
+├── python/                         # ★ 纯 Python ONNX 后端 SDK（零 PyTorch，1:1 对齐 47e5387）
+│   ├── README.md                   # Python 5 分钟快速集成指南
+│   ├── MODEL_GUIDE.md              # 原始 HVI-CIDNet 仓库、权重选型、ONNX 规格与加载部署规范
+│   ├── requirements.txt            # 极简依赖：onnxruntime + numpy + opencv-python-headless
+│   ├── cli.py                      # 单图/批量目录 + IQA 分流命令行工具
+│   ├── test_python_sdk.py          # Python SDK 自动化回归测试
+│   └── pano_enhance/               # 核心包（enhancer.py + diagnose.py）
 └── demo/                           # 可直接交付部署的纯静态 Web 包
     ├── index.html                  # 完整可视化工作台（卷帘/双视图/360°球面/批量分流）
     ├── css/app.css                 # 工作台样式
