@@ -2,9 +2,9 @@
 合并导出与完整性校验模块
 - 按统一坐标系变换位置与四元数（R_wc' = R @ R_wc）
 - 按批次连续重排为严格 500ms 递增的 13 位毫秒文件名（消除跨批次时间交错）
-- 并行执行暗区物理复原（可选）并导出：
-  1. 合并影像目录 + pos-404000_仅位置XYZ.txt（推荐，DPS 空三 100% 通过实测版）+ pos-404000.txt（完整 7 列版）
-  2. frame_trajectory_merged.txt（TUM 格式）
+- 并行执行 360° 无缝暗区物理复原（可选）并导出：
+  1. merged_images/（连续命名合并全景影像）
+  2. frame_trajectory_merged.txt（统一坐标系 TUM 轨迹：t tx ty tz qx qy qz qw）
   3. filename_mapping.csv / alignment_params.json / enhance_report.csv / trajectories_aligned.png
 """
 
@@ -22,18 +22,7 @@ import matplotlib.pyplot as plt
 from scipy.spatial.transform import Rotation as Rot
 
 from align import BatchData
-from enhance import enhance_360_for_at, measure_roi_luma
-
-
-def traj_to_pos(tx, ty, tz, qx, qy, qz, qw, fix_omega_90: bool = False):
-    """将 TUM 位姿转换为 pos-404000.txt 格式（2x 尺度、Z 朝上）。"""
-    px, py, pz = 2.0 * tx, 2.0 * tz, 2.0 * ty
-    e = Rot.from_quat([qx, qy, qz, qw]).as_euler('XYZ', degrees=True)
-    shift = 270.0 if fix_omega_90 else 180.0
-    a0 = ((e[0] - shift + 180.0) % 360.0) - 180.0
-    a1 = -e[1]
-    a2 = -e[2]
-    return px, py, pz, a0, a1, a2
+from enhance import enhance_360_for_at
 
 
 def save_alignment_plot(ordered_batches: list[BatchData], transforms: dict, out_path: str):
@@ -73,7 +62,6 @@ def export_merged_dataset(
     output_dir: str,
     enable_enhance: bool = True,
     luma_thresh: float = 68.0,
-    fix_omega_90: bool = False,
     workers: int = 8,
     step_ms: int = 500,
 ):
@@ -86,8 +74,6 @@ def export_merged_dataset(
     base_ts_ms = int(first_stem) if first_stem.isdigit() else 1795421512242
 
     traj_lines = []
-    pos_full_lines = []
-    pos_xyz_lines = []
     mapping_rows = []
     tasks = []
 
@@ -112,33 +98,22 @@ def export_merged_dataset(
                 f'{q_al[0]:.17g} {q_al[1]:.17g} {q_al[2]:.17g} {q_al[3]:.17g}\n'
             )
 
-            px, py, pz, a0, a1, a2 = traj_to_pos(
-                p_al[0], p_al[1], p_al[2], q_al[0], q_al[1], q_al[2], q_al[3],
-                fix_omega_90=fix_omega_90,
-            )
-            pos_full_lines.append(
-                f'{merged_name} {px:.10f} {py:.10f} {pz:.10f} {a0:.15g} {a1:.15g} {a2:.15g}\n'
-            )
-            pos_xyz_lines.append(
-                f'{merged_name} {px:.10f} {py:.10f} {pz:.10f}\n'
-            )
-
             mapping_rows.append([
                 global_idx, f'{t_sec:.1f}', merged_name, b.batch_id,
                 os.path.basename(b.img_dir), orig_name,
                 f'{p_al[0]:.6f}', f'{p_al[1]:.6f}', f'{p_al[2]:.6f}',
             ])
 
-            tasks.append((global_idx, b.batch_id, merged_name, os.path.join(b.img_dir, orig_name), os.path.join(img_out_dir, merged_name)))
+            tasks.append((
+                global_idx, b.batch_id, merged_name,
+                os.path.join(b.img_dir, orig_name),
+                os.path.join(img_out_dir, merged_name),
+            ))
             global_idx += 1
 
-    # 写出轨迹、POS、映射表、配准参数与对比图
+    # 写出统一坐标系轨迹、溯源映射表、配准参数与对比图
     with open(os.path.join(output_dir, 'frame_trajectory_merged.txt'), 'w', encoding='utf-8', newline='\n') as f:
         f.writelines(traj_lines)
-    with open(os.path.join(img_out_dir, 'pos-404000.txt'), 'w', encoding='utf-8', newline='\n') as f:
-        f.writelines(pos_full_lines)
-    with open(os.path.join(img_out_dir, 'pos-404000_仅位置XYZ.txt'), 'w', encoding='utf-8', newline='\n') as f:
-        f.writelines(pos_xyz_lines)
     with open(os.path.join(output_dir, 'filename_mapping.csv'), 'w', encoding='utf-8-sig', newline='') as f:
         w = csv.writer(f)
         w.writerow(['global_idx', 'traj_time_s', 'merged_filename', 'batch_id', 'original_folder', 'original_filename', 'aligned_x', 'aligned_y', 'aligned_z'])
@@ -181,7 +156,7 @@ def export_merged_dataset(
     # 全量完整性校验
     out_imgs = sorted([f for f in os.listdir(img_out_dir) if f.lower().endswith('.jpg')])
     assert len(out_imgs) == len(tasks), f'导出影像数异常: {len(out_imgs)} != {len(tasks)}'
-    assert len(traj_lines) == len(tasks) and len(pos_xyz_lines) == len(tasks)
+    assert len(traj_lines) == len(tasks)
 
     enh_cnt = sum(r[5] for r in enh_rows)
     print(f'[Export] 完成！耗时 {elapsed:.1f}s | 总影像={len(tasks)} | 暗区修复={enh_cnt} | 原图保留={len(tasks) - enh_cnt}')

@@ -2,9 +2,7 @@
 多轨迹 SLAM 全景影像与轨迹一键合并工具（CLI 入口）
 
 用法示例:
-    python run_merge.py ^
-      --input-dir "\\\\192.168.8.245\\...\\中建科工要素识别及图像优化项目-20261224143601" ^
-      --output-dir "\\\\192.168.8.245\\...\\merged_output"
+    python run_merge.py --input-dir ./raw_batches --output-dir ./merged_output
 """
 
 import argparse
@@ -29,7 +27,6 @@ def parse_args():
     p.add_argument('--min-inliers', type=int, default=18, help='单对跨轨迹全景帧最少圆周一致内点数（默认 18）')
     p.add_argument('--no-enhance', action='store_true', help='关闭暗区物理复原（仅原样复制全部影像）')
     p.add_argument('--luma-thresh', type=float, default=68.0, help='触发暗区复原的 ROI 亮度阈值（默认 68.0）')
-    p.add_argument('--fix-omega-90', action='store_true', help='可选：在 7 列 pos-404000.txt 中自动修正 Omega -90° 偏移')
     p.add_argument('--workers', type=int, default=8, help='并行导出线程数（默认 8）')
     return p.parse_args()
 
@@ -55,7 +52,6 @@ def main():
         output_dir=args.output_dir,
         enable_enhance=not args.no_enhance,
         luma_thresh=args.luma_thresh,
-        fix_omega_90=args.fix_omega_90,
         workers=args.workers,
     )
 

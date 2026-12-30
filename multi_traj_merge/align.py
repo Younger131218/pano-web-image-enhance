@@ -25,7 +25,7 @@ class BatchData:
 
 def _sync_images_and_traj(imgs: list[str], arr: np.ndarray, dname: str) -> tuple[list[str], np.ndarray]:
     """
-    将影像列表与轨迹行对齐（不依赖 pos-404000.txt）：
+    将影像列表与轨迹行自动对齐：
     - 帧数相等：直接 1-to-1 对应；
     - 轨迹行数略多（常见于首帧时间跳变或末尾多 1 行）：选择时间戳最连续的 len(imgs) 长度连续窗口；
     - 影像略多：按轨迹行数截断末尾多余影像并打印告警。
@@ -59,7 +59,7 @@ def _sync_images_and_traj(imgs: list[str], arr: np.ndarray, dname: str) -> tuple
 def discover_batches(input_dir: str, max_count_diff: int = 10) -> list[BatchData]:
     """
     自动扫描 input_dir 下的所有影像子目录与 frame_trajectory_*.txt，
-    按影像帧数与轨迹行数最优匹配（支持 ±max_count_diff 行容差，完全不依赖 pos-404000.txt）。
+    按影像帧数与轨迹行数最优匹配（支持 ±max_count_diff 行容差）。
     """
     img_dirs = []
     traj_files = []
