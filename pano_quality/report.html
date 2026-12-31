@@ -1,0 +1,87 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>全景画质 0-5 多因子评估报告 V2.0</title>
+<style>
+body{background:#f2f5f6;color:#162f43;font:15px/1.6 system-ui;margin:22px auto;padding:0 3%;max-width:1380px}
+h1{margin:0;font-size:26px}small{color:#526676}b{color:#005a4f}header,article,details{padding:16px;background:white;border-radius:12px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+button,select,input{cursor:pointer;font:inherit;color:inherit;background:white;border:1px solid #b1c6ce;padding:6px 12px;border-radius:7px;margin:4px}
+button.active,#save{color:white;background:#096658;border-color:#096658}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:12px}
+img{display:block;width:100%;margin:8px 0;border-radius:6px}article{margin:0;overflow-wrap:anywhere}em{color:#a14215;font-style:normal;display:block;margin-top:4px}summary{cursor:pointer;font-weight:600}
+.bars{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0;font-size:12px;text-align:center}
+.bar{background:#eef3f5;border-radius:6px;padding:5px 3px}.bar strong{display:block;font-size:14px}
+.low{background:#fdeceb;color:#9b1c1c}.mid{background:#fef6e4;color:#8a4f00}.ok{background:#e7f6f1;color:#0b5e4c}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;margin-left:6px}
+</style>
+<header>
+  <small>PanoQuality V2.0 · 0–5 分制多因子全景质量评估（兼容平台 threshold=2.0）</small>
+  <h1>全景影像质量评分与分流复核</h1>
+  <div id="count"></div>
+  <div>总分与 5 大分项（<b>曝光</b>、<b>清晰度</b>、<b>噪点</b>、<b>拉花</b>、<b>色彩</b>）均采用 <b>0.00–5.00 分制</b>：4–5 优秀、3–4 良好、2–3 一般、1–2 较差（进入优化）、0–1 极差/拦截。</div>
+</header>
+<details><summary>评分体系与 5 因子说明</summary>
+  1) <b>曝光与动态范围 (28%)</b>：在高度 25%–72% 主体带检测欠曝、大面积过曝与动态范围；自动弱化顶部天空、底部安全帽及单一洞口局部过亮。<br>
+  2) <b>清晰度与运动模糊 (30%)</b>：原分辨率多尺度梯度比 + 横纵方向运动拖影检测，并扣除高 ISO 噪点对锐度的虚假抬升；暗图启用内存内暗部探测，不再输出空分。<br>
+  3) <b>拉花与拼接完好度 (18%)</b>：综合检测局部方向性撕裂/拖影拉花、全高全景拼接缝错位断裂与相位无关 8×8 块效应。<br>
+  4) <b>噪点控制 (14%)</b>：原分辨率平滑区亮度颗粒噪点 + Lab 彩色噪点检测。<br>
+  5) <b>色彩自然度 (10%)</b>：Lab 白平衡色偏、饱和度溢色及过亮发灰雾化检测。<br>
+  总分采用<b>加权基础分 + 木桶短板惩罚</b>：任意核心维度严重崩坏（如全黑、重度拉花、严重模糊或强噪点）都会将总分压入 2 分以下。
+</details>
+<nav id="tabs"></nav>
+<div><input id="query" placeholder="搜索文件名"> <label><input type="checkbox" id="blind">隐藏算法结果（盲评）</label> <button id="save">导出人工判断</button><span id="status"></span></div>
+<main id="cards"></main><button id="more">再显示 12 张</button>
+<script>
+const rows=/*ROWS*/[], $=id=>document.getElementById(id), fmt=v=>v==null?'—':Number(v).toFixed(2);
+const choices=['待判断','5分-优秀','4分-良好','3分-可用','2分-需优化','1分-差/拉花/极暗','无法修复'], manual=new Map();
+const groups=new Map([['全部',rows]]);
+const order=['极暗拦截','AI深度修复','轻量提亮','可选轻量提亮','保留原图','读取失败'];
+for(const k of order){const g=rows.filter(r=>r.route===k);if(g.length)groups.set(k,g)}
+for(const r of rows){if(!groups.has(r.route))groups.set(r.route,rows.filter(x=>x.route===r.route))}
+const logged=rows.filter(r=>r.pre!=null), old=logged.filter(r=>r.ran);
+if(logged.length){
+  groups.set('旧选新未选',old.filter(r=>r.platform_action==='skip'||r.platform_action==='skip_or_light'));
+  groups.set('新选旧未选',logged.filter(r=>!r.ran&&(r.platform_action==='ai_restore'||r.platform_action==='cidnet_light')));
+}
+const aiCnt=(groups.get('AI深度修复')||[]).length, ltCnt=(groups.get('轻量提亮')||[]).length, rejCnt=(groups.get('极暗拦截')||[]).length;
+$('count').textContent=`共 ${rows.length} 张｜保留原图 ${(groups.get('保留原图')||[]).length} 张｜轻量提亮 ${ltCnt} 张｜AI深度修复 ${aiCnt} 张｜极暗拦截 ${rejCnt} 张`+(logged.length?`｜匹配历史日志 ${logged.length} 张（历史优化 ${old.length} 张）`:'');
+let selected=aiCnt?'AI深度修复':(ltCnt?'轻量提亮':'全部'), limit=12;
+const cls=v=>v<2?'low':(v<3.2?'mid':'ok');
+function render(){
+  $('tabs').replaceChildren();$('cards').replaceChildren();
+  for(const [key,list] of groups){
+    let b=document.createElement('button');b.textContent=key+' '+list.length;b.className=key===selected?'active':'';
+    b.onclick=()=>{selected=key;limit=12;$('query').value='';render()};$('tabs').append(b);
+  }
+  const q=$('query').value.trim();
+  const list=groups.get(selected).filter(r=>r.name.includes(q));
+  for(const r of list.slice(0,limit)){
+    let card=document.createElement('article');
+    let head=document.createElement('div');
+    let bn=document.createElement('b');bn.textContent=r.name;head.append(bn);
+    if(!$('blind').checked){
+      let bd=document.createElement('span');bd.className='badge '+cls(r.score);
+      bd.textContent=`${fmt(r.score)}分 · ${r.grade} · ${r.route}`;head.append(bd);
+    }
+    card.append(head);
+    if(r.pic){let img=new Image();img.src='data:image/jpeg;base64,'+r.pic;card.append(img)}
+    if(!$('blind').checked){
+      let sm=document.createElement('small');sm.textContent=`主导问题：${r.main_issue}｜${r.reason}`;card.append(sm);
+      let bars=document.createElement('div');bars.className='bars';
+      for(const [lb,val] of [['曝光',r.score_exposure],['清晰',r.score_sharpness],['噪点',r.score_noise],['拉花',r.score_artifact],['色彩',r.score_color]]){
+        let d=document.createElement('div');d.className='bar '+cls(val);
+        d.innerHTML=`${lb}<strong>${fmt(val)}</strong>`;bars.append(d);
+      }
+      card.append(bars);
+      if(r.pre!=null){let em=document.createElement('em');em.textContent=`${r.compare}｜历史 ${fmt(r.pre)} → ${fmt(r.post)}`;card.append(em)}
+    }
+    let s=document.createElement('select');for(const v of choices)s.add(new Option(v,v));s.value=manual.get(r.name)||choices[0];
+    s.onchange=()=>{if(s.selectedIndex)manual.set(r.name,s.value);else manual.delete(r.name);update()};card.append(s);$('cards').append(card);
+  }
+  $('more').hidden=list.length<=limit;update();
+}
+function update(){$('status').textContent=' 已人工标定 '+manual.size+' 张'}
+$('blind').onchange=()=>{selected='全部';limit=12;render()};$('more').onclick=()=>{limit+=12;render()};
+$('query').oninput=()=>{limit=12;selected='全部';render()};
+$('save').onclick=()=>{
+  const a=document.createElement('a');a.download='人工评分标定.json';
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(Object.fromEntries(manual),null,2)],{type:'application/json'}));
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+};render();
+</script></html>
